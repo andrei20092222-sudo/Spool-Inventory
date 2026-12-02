@@ -48,6 +48,7 @@ DENSITY = {"PLA": 1.24, "PETG": 1.27, "ABS": 1.04, "ASA": 1.07, "TPU": 1.21, "PC
 DEFAULT_DENSITY = 1.25
 RETRY_DELAYS = (10, 20, 40, 60, 120)  # seconds between tries while the print runs
 MIN_GRAMS = 0.5  # below this nothing is subtracted
+CLOSE_RETRY_DELAYS = (5, 15, 30)  # seconds between tries of the last look at the file (network hiccups)
 
 
 def prusalink_entry_ids(hass: HomeAssistant) -> list[str]:
@@ -326,11 +327,15 @@ class PrusaLinkTracker:
             key = job["key"]
             if key in self.manager.auto_done:
                 return
-            if job.get("grams") is None and job.get("refs"):  # one last look at the file
-                try:
-                    job["grams"] = self._grams(await self._read_meta(entry_id, job["refs"]), job.get("spool_id"))
-                except Exception as err:  # noqa: BLE001
-                    job["reason"] = f"could not read the file ({err})"
+            if job.get("grams") is None and job.get("refs"):  # the last look at the file, tried again after a network hiccup
+                for attempt in range(len(CLOSE_RETRY_DELAYS) + 1):
+                    try:
+                        job["grams"] = self._grams(await self._read_meta(entry_id, job["refs"]), job.get("spool_id"))
+                        break
+                    except Exception as err:  # noqa: BLE001
+                        job["reason"] = f"could not read the file ({err})"
+                        if attempt < len(CLOSE_RETRY_DELAYS):
+                            await asyncio.sleep(CLOSE_RETRY_DELAYS[attempt])
             if job.get("grams") is None:
                 if not (job.get("gave_up") and job.get("tries", 0) >= 99):  # multi-material was already announced
                     self._notify(entry_id, f"“{job['file']}”: {job.get('reason') or 'no filament information'}. Nothing was subtracted for this print. Use “Used in printer” to subtract it by hand.")

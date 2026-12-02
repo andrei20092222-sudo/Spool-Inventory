@@ -17,6 +17,7 @@ class FakeClient:
         self.job = {"id": job_id, "progress": 0, "file": {"name": "BOX~1.BGC", "display_name": "box.bgcode", "path": "/usb/box", "refs": {"download": "/usb/box.bgcode"}}}
         self.meta = meta if meta is not None else {"filament_used_g": grams}
         self.fail = fail
+        self.fail_times = 0  # fail this many reads, then work (a network hiccup)
 
     async def get_job(self):
         return self.job
@@ -33,20 +34,26 @@ async def _printer(hass: HomeAssistant, client: FakeClient):
     prog = reg.async_get_or_create("sensor", "prusalink", f"{pl.entry_id}_job.progress", config_entry=pl, suggested_object_id="core_one_progress")
     m.settings["prusalink_auto"] = True
     async def read_meta(self, eid, ref):
+        if client.fail_times > 0:
+            client.fail_times -= 1
+            raise RuntimeError("hiccup")
         if client.fail:
             raise RuntimeError("boom")
         return client.meta
 
     p1 = patch.object(PrusaLinkTracker, "_client", lambda self, eid: client)
     p2 = patch.object(PrusaLinkTracker, "_read_meta", read_meta)
+    p3 = patch("custom_components.spool_inventory.prusalink_usage.CLOSE_RETRY_DELAYS", (0, 0, 0))  # no waiting in tests
     p1.start()
     p2.start()
+    p3.start()
 
     class _Both:
         @staticmethod
         def stop():
             p1.stop()
             p2.stop()
+            p3.stop()
 
     return m, state.entity_id, prog.entity_id, _Both
 
@@ -250,6 +257,24 @@ async def test_gives_up_after_the_last_try_and_says_so(hass: HomeAssistant) -> N
         msgs = [n["message"] for n in hass.data["persistent_notification"].values()]
         assert any("could not read the file" in t and "Used in printer" in t for t in msgs), f"Expected file read error notification not found. Actual messages: {msgs}"
         assert m.get(a).remaining_weight == 500
+    finally:
+        patcher.stop()
+
+
+async def test_network_hiccup_at_the_end_does_not_lose_the_subtraction(hass: HomeAssistant) -> None:
+    client = FakeClient(40.0)
+    m, st, pg, patcher = await _printer(hass, client)
+    try:
+        a = await _add(hass, "Galaxy Black", remaining_weight=800)
+        m.async_update(a, {"loaded": True})
+        client.fail = True  # the file cannot be read while the print runs
+        hass.states.async_set(st, "printing")
+        await hass.async_block_till_done()
+        client.fail, client.fail_times = False, 2  # and two more failures right at the end
+        hass.states.async_set(st, "finished")
+        await hass.async_block_till_done()
+        assert m.get(a).remaining_weight == 760
+        assert not hass.data.get("persistent_notification")
     finally:
         patcher.stop()
 

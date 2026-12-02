@@ -4,6 +4,18 @@ All notable changes to Spool Inventory, newest first. The version number is the 
 Updating never needs anything beyond copying the folder over and restarting Home Assistant
 (plus Ctrl+F5 in the browser for panel changes).
 
+## 1.1.2 - Price calculator fixes and steadier subtraction
+
+- Number fields in the price calculator (weights, prices, minutes, rates, machine values) only accept numbers now.
+  The phone shows a number keypad for them.
+- **Printing time** is two boxes now, hours and minutes, so there is no ":" to type on a phone keypad.
+  Older saved quotes open fine.
+- Fixed the printing time boxes overlapping the next field on narrow forms.
+- The customer box shows your saved names as tappable buttons under it (tap the box, or type to filter).
+  The old drop-down list did not work in the phone app.
+- When a print ends and the file on the printer cannot be read right then (a network hiccup), it is tried again a few
+  times over the next 50 seconds before giving up, so the subtraction is not lost.
+
 ## 1.1.1 - Customer list and buttons in every view
 
 - **Customer list** for quotes: the customer box offers the names you saved (type to filter) and still accepts any new
