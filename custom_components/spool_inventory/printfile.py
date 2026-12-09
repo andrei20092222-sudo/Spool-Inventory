@@ -161,19 +161,24 @@ async def read_estimate(
         from pyprusalink.client import DigestAuthWorkaround as Auth  # noqa: PLC0415
     except ImportError:  # pragma: no cover - older/newer library layouts
         from httpx import DigestAuth as Auth  # noqa: PLC0415
-    client = get_async_client(hass)
-    auth = Auth(username=username, password=password)
+    return await read_estimate_from(
+        get_async_client(hass), [f"{base_url}{p}" for p in paths if p], Auth(username=username, password=password), base_url
+    )
+
+
+async def read_estimate_from(client: Any, urls: list[str], auth: Any, base: str = "") -> dict[str, Any]:
+    """Try the places a file may be served from, one after the other, and return its filament estimate."""
     seen: list[str] = []
-    for path in dict.fromkeys(p for p in paths if p):
+    for url in dict.fromkeys(urls):
         info: list[str] = []
         try:
-            got = await stream_estimate(client, f"{base_url}{path}", auth, info)
+            got = await stream_estimate(client, url, auth, info)
         except FileNotFound:
-            seen.append(f"{path}: not found")
+            seen.append(f"{url.removeprefix(base)}: not found")
             continue
         if "filament_used_g" in got or "filament_used_mm" in got or got.get("multi"):
             return got
-        seen.append(f"{path}: {info[0] if info else 'no numbers'}")
+        seen.append(f"{url.removeprefix(base)}: {info[0] if info else 'no numbers'}")
     raise PrintFileError("no filament numbers found (" + "; ".join(seen) + ")")
 
 

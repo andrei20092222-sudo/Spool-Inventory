@@ -21,7 +21,7 @@ becomes a device with a sensor (grams left) for automations and dashboards.
 - **Catalog**: pick vendor, material and color from a built-in catalog (the whole
   Open Filament Database: about 150 brands, 14,700 colors), or add your own custom entries. Prusament refills (900 g) are supported.
 - **What fits?**: type the grams a print needs and see which spools have enough, by material and color.
-- **Automatic subtraction (beta, off by default)**: with a PrusaLink printer in Home Assistant, the grams of a print are subtracted from the loaded spool by themselves.
+- **Automatic subtraction (beta, off by default)**: with a PrusaLink or OctoPrint printer in Home Assistant, the grams of a print are subtracted from the spool loaded in that printer by themselves.
 - **Weigh session**: step through your spools, type the scale reading, press Enter. Warns about
   implausible readings.
 - **Loaded in printer**, **Used in printer** (subtract a print's grams from the loaded spool),
@@ -63,14 +63,18 @@ Only the optional automatic subtraction needs one, and it has some limits for no
 - **Tested on one printer only:** a Prusa Core One+ with PrusaLink. I don't own another modern printer, so
   I could not try anything else. Other printers with a Buddy board and PrusaLink (MK4S, MK3.9S, Core One L, XL)
   use the same interface, so they should work, but this is untested. Reports are welcome, good or bad.
-- **Needs the official PrusaLink integration** of Home Assistant, set up and working.
-- **One printer:** the "loaded in printer" mark is a single one for the whole inventory. Two printers at the
-  same time are not supported yet.
+- **Needs the official PrusaLink or OctoPrint integration** of Home Assistant, set up and working.
+- **Two printers:** with more than one printer in the Printer tab, *Load* asks which printer the spool goes into
+  (a printer holds one spool at a time). In Settings you link each printer of Home Assistant to a printer of the
+  Printer tab, and a print takes its grams from the spool loaded in that printer.
 - **One material per print:** MMU and multi-tool setups (XL with several tools, INDX) are not supported yet.
   Such a print is recognized, you get a notification, and nothing is subtracted.
-- **Older printers:** a MK3S+ and other printers with the old PrusaLink (Raspberry Pi Zero) do not work with
-  the Home Assistant PrusaLink integration, so they are not supported. OctoPrint may come later, if it turns out
-  to be possible.
+- **OctoPrint (older printers like the MK3S+):** supported through Home Assistant's OctoPrint integration, but
+  the file has to be uploaded to OctoPrint (not started from the printer's SD card). The grams are read from the
+  slicer's comment at the end of the G-code, with OctoPrint's own length estimate as the fallback. OctoPrint reports
+  "operational" after both a finished and a cancelled print, so the progress tells them apart. **Beta, tested only
+  with simulated data so far**, real reports are welcome. Old printers with PrusaLink on a Raspberry Pi Zero still
+  do not work with the Home Assistant PrusaLink integration.
 - **Prints started from the USB stick:** on my Core One+ the printer does not give out the file (or its filament numbers)
   while it is printing it. The grams are then read when the print ends (or is cancelled). That worked correctly in my
   tests, and you only get a notification if reading the file fails at the end too.
@@ -104,11 +108,11 @@ the **Filament** sidebar entry appears. Updating keeps your data.
   and a "..." menu with edit, history, duplicate, archive, delete. The same buttons are in the By location view and under each color in By color.
 - **What fits?** (toolbar): pick a material (and color), type the grams the print needs, and get the spools with enough
   filament left. The lists only show what you own, and colors are grouped into families (all greens together, all greys together).
-- **Automatic subtraction (beta)**: stays in beta for now while I keep testing it on real prints. It needs the official PrusaLink integration already set up in Home Assistant. Switch it
+- **Automatic subtraction (beta)**: stays in beta for now while I keep testing it on real prints. It needs the official PrusaLink or OctoPrint integration already set up in Home Assistant. Switch it
   on in Settings. When a print starts, the filament estimate is read from the print file; when it finishes, it is
   subtracted from the spool marked as loaded. If a print is cancelled or fails, the share printed so far is subtracted.
   It is the slicer's estimate, so it is shown as "auto" in the history, can be undone with "Set back to", and weighing
-  the spool always corrects it. Exactly one spool must be marked as loaded. Off by default.
+  the spool always corrects it. Exactly one spool must be loaded per printer. Off by default.
 - **Unload clears the loaded spool (optional)**: when the printer reports no filament, no spool is marked as loaded any more, so you choose the spool each time you load one. Off by default.
 - **Sections**: *Filament*, *Printer* and *Price* are buttons in the blue bar. *Filament* keeps the Spools, By color, By location, Archive and History tabs.
 - **Price tab**: pick a machine (price, service costs, working life and power use are set once under *Machines…*), pick the spool or spools used (the price per kg comes from the spool; you can overwrite it), type the weight, printing time (hours and minutes in two boxes), preparation and post-processing minutes and any extras. You get the cost, a suggested price (cost plus a markup, a smaller one above a limit that you set) and a fixed-markup price. Type the price you ask to see your profit, save the quote and open it again later. The customer box offers the names from your own customer list (*List…* to add, rename or remove). Rates (electricity, your hourly time, failure allowance, markups) are under *Rates*. They start at zero, so set them first. Everything stays in your own data; nothing is sent anywhere.
@@ -193,7 +197,7 @@ upstream in the database, so everyone benefits.
 
 ## Not included yet
 
-Automatic deduction for other printers (maybe OctoPrint later), MMU / multi-tool prints, more than one printer,
+Automatic deduction for other printer brands, MMU / multi-tool prints,
 NFC / OpenPrintTag tags, per-spool dashboard cards, drying tracker, QR labels. `tag_id` is stored but unused.
 
 ## Development

@@ -4,6 +4,19 @@ All notable changes to Spool Inventory, newest first. The version number is the 
 Updating never needs anything beyond copying the folder over and restarting Home Assistant
 (plus Ctrl+F5 in the browser for panel changes).
 
+## 1.2.0 - Two printers, and OctoPrint
+
+- **A loaded spool per printer.** With more than one printer in the Printer tab, the *Load* button asks which printer the
+  spool goes into, and the spool shows "in MK3S+" (or whatever you named it). A printer holds one spool at a time:
+  loading another one there takes the earlier one out. With one printer nothing changes.
+- **Automatic subtraction for OctoPrint** (beta), for example an old MK3S+. Same switch in Settings. The grams come from
+  the slicer's comment in the G-code on OctoPrint (OctoPrint's own length estimate if that fails). The file must be on
+  OctoPrint's storage, not on the printer's SD card. A cancelled print subtracts the share that was printed.
+- **Settings: "Which printer is which".** Link each PrusaLink or OctoPrint printer of Home Assistant to a printer of the
+  Printer tab, so each print uses the spool loaded in its own printer. Not linked: works as before (exactly one loaded
+  spool in the whole inventory).
+- Spools marked as loaded before this update stay as they are and count for every printer until you load them again.
+
 ## 1.1.2 - Price calculator fixes and steadier subtraction
 
 - Number fields in the price calculator (weights, prices, minutes, rates, machine values) only accept numbers now.

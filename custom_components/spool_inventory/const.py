@@ -42,6 +42,7 @@ DEFAULT_SETTINGS = {
     "currency": "RON",  # shown next to prices and the stock value
     "prusalink_auto": False,  # subtract filament automatically from the loaded spool (PrusaLink)
     "prusalink_unload": False,  # clear the loaded spool when the printer reports no filament
+    "printer_links": {},  # tracked Home Assistant printer (config entry id) -> printer of the Printer tab
     "notify": True,  # create a persistent notification when a spool gets low / empty
     "locations": ["Bedroom storage", "Drier", "Small bedroom storage"],
 }

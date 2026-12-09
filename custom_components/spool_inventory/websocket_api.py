@@ -43,7 +43,17 @@ def _manager(hass: HomeAssistant) -> SpoolManager:
     return entries[0].runtime_data
 
 
+def _tracked_printers(manager: SpoolManager) -> list[dict[str, str]]:
+    """The PrusaLink and OctoPrint printers of Home Assistant (what automatic subtraction can follow)."""
+    return [
+        {"entry_id": e.entry_id, "title": e.title, "kind": kind}
+        for kind in ("prusalink", "octoprint")
+        for e in manager.hass.config_entries.async_entries(kind)
+    ]
+
+
 def _payload(manager: SpoolManager) -> dict[str, Any]:
+    tracked = _tracked_printers(manager)
     return {
         "spools": [s.as_dict() for s in manager.spools],
         "summary": manager.summary(),
@@ -52,7 +62,8 @@ def _payload(manager: SpoolManager) -> dict[str, Any]:
         "pricing": manager.pricing.payload(),
         "settings": manager.settings,
         "user_catalog": manager.user_catalog,
-        "prusalink_found": bool(manager.hass.config_entries.async_entries("prusalink")),
+        "prusalink_found": bool(tracked),
+        "tracked_printers": tracked,
     }
 
 
@@ -175,6 +186,7 @@ async def ws_delete(
         vol.Optional("notify"): cv.boolean,
         vol.Optional("prusalink_auto"): cv.boolean,
         vol.Optional("prusalink_unload"): cv.boolean,
+        vol.Optional("printer_links"): vol.Schema({vol.All(cv.string, vol.Length(max=80)): vol.All(cv.string, vol.Length(max=40))}),
         vol.Optional("currency"): vol.All(cv.string, vol.Length(max=8)),
         vol.Optional("locations"): vol.All([vol.All(cv.string, vol.Length(max=60))], vol.Length(max=60)),
     }

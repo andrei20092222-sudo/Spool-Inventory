@@ -60,6 +60,7 @@ UPDATABLE_FIELDS: dict[str, str] = {
     "notes": "notes",
     "tag_id": "tag_id",
     "loaded": "loaded",
+    "printer_id": "printer_id",
     "reorder": "reorder",
     "refill": "refill",
 }
@@ -74,6 +75,7 @@ _TEXT_FIELDS = {
     "location",
     "notes",
     "tag_id",
+    "printer_id",
 }
 
 
@@ -96,6 +98,7 @@ class Spool:
     notes: str = ""
     tag_id: str = ""  # reserved for the future NFC integration
     loaded: bool = False  # currently loaded in the printer
+    printer_id: str = ""  # which printer (of the Printer tab) it is loaded in; empty = not said
     reorder: bool = False  # on the "need to reorder" list
     refill: bool = False  # a spool-less refill on a reusable spool (e.g. Prusament 900 g)
     archived: bool = False  # finished: kept as a record, no sensor, not counted
@@ -178,6 +181,7 @@ class SpoolManager:
         self._settings: dict[str, Any] = {
             **DEFAULT_SETTINGS,
             "locations": list(DEFAULT_SETTINGS["locations"]),
+            "printer_links": {},
         }
         # The user's own catalog entries ("save my custom entry to the catalog").
         self._user_catalog: list[dict[str, Any]] = []
@@ -448,6 +452,7 @@ class SpoolManager:
             notes=data.get("notes", "").strip(),
             tag_id=data.get("tag_id", "").strip(),
             loaded=bool(data.get("loaded", False)),
+            printer_id=str(data.get("printer_id", "")).strip()[:40] if data.get("loaded") else "",
             reorder=bool(data.get("reorder", False)),
             refill=bool(data.get("refill", False)),
             created=now,
@@ -477,6 +482,10 @@ class SpoolManager:
                 changed.append(field_name)
             setattr(spool, field_name, value)
         spool.remaining_weight = max(0.0, float(spool.remaining_weight))
+        if not spool.loaded:
+            spool.printer_id = ""
+        elif spool.printer_id:
+            self._unload_others(spool)  # a printer has one spool at a time
         if changed:
             weight = abs(spool.remaining_weight - before) > 0.04
             self._log(
@@ -526,12 +535,24 @@ class SpoolManager:
         self._touch(spool)
         return spool
 
+    def _unload_others(self, keep: Spool) -> None:
+        """Another spool was loaded in the same printer: the earlier one is no longer there."""
+        for other in self.spools:
+            if other.id != keep.id and other.loaded and other.printer_id == keep.printer_id:
+                other.loaded, other.printer_id = False, ""
+                self._log(other, "unloaded", note="another spool was loaded in the same printer")
+                self._touch(other)
+
     @callback
-    def async_clear_loaded(self) -> None:
-        """Nothing is in the printer any more: no spool is marked as loaded."""
+    def async_clear_loaded(self, printer_id: str | None = None) -> None:
+        """Nothing is in the printer any more: its spool is no longer marked as loaded.
+
+        With a printer given, only that printer's spool (or one with no printer said) is cleared.
+        """
         for spool in self.spools:
-            if spool.loaded:
+            if spool.loaded and (printer_id is None or spool.printer_id in (printer_id, "")):
                 spool.loaded = False
+                spool.printer_id = ""
                 self._log(spool, "unloaded", note="the printer reports no filament")
                 self._touch(spool)
 
@@ -808,6 +829,9 @@ class SpoolManager:
             self._settings["prusalink_unload"] = bool(changes["prusalink_unload"])
         if "prusalink_auto" in changes:
             self._settings["prusalink_auto"] = bool(changes["prusalink_auto"])
+        if "printer_links" in changes:
+            links = {str(k)[:80]: str(v)[:40] for k, v in dict(changes["printer_links"]).items() if str(v).strip()}
+            self._settings["printer_links"] = dict(list(links.items())[:20])
         if "currency" in changes:
             self._settings["currency"] = str(changes["currency"]).strip()[:8] or DEFAULT_SETTINGS["currency"]
         if "locations" in changes:

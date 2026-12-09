@@ -57,7 +57,16 @@ def prusalink_entry_ids(hass: HomeAssistant) -> list[str]:
 
 
 class PrusaLinkTracker:
-    """Follows prints on the printers of Home Assistant's PrusaLink integration."""
+    """Follows prints on the printers of Home Assistant's PrusaLink integration.
+
+    OctoPrintTracker (octoprint_usage.py) is the same thing for OctoPrint: it only changes the
+    class attributes and the few methods that talk to the printer.
+    """
+
+    PLATFORM = PRUSALINK
+    PRINTING = frozenset({"printing"})
+    BUSY = frozenset(BUSY)
+    ENDED = frozenset(ENDED)
 
     def __init__(self, hass: HomeAssistant, manager: SpoolManager) -> None:
         """Initialize the tracker."""
@@ -89,15 +98,56 @@ class PrusaLinkTracker:
         for entry_id in list(self._timers):
             self._cancel_retry(entry_id)
 
+    # ---- what differs between PrusaLink and OctoPrint -----------------------
+
+    def _entry_ids(self) -> list[str]:
+        return prusalink_entry_ids(self.hass)
+
+    @staticmethod
+    def _is_state(unique_id: str) -> bool:
+        return unique_id.endswith(STATE_KEY)
+
+    @staticmethod
+    def _is_progress(unique_id: str) -> bool:
+        return unique_id.endswith(PROGRESS_KEY)
+
+    @staticmethod
+    def _is_material(unique_id: str) -> bool:
+        return unique_id.endswith(MATERIAL_KEY)
+
+    @staticmethod
+    def _is_full(state: str, progress: float) -> bool:
+        """Whether the print that just ended was printed completely."""
+        return state == "finished" or (state in ("idle", "ready") and progress >= 99)
+
+    async def _read_job(self, entry_id: str, record: dict[str, Any]) -> dict[str, Any] | None:
+        """The print that is running: id, name, progress, where the file is, numbers the printer gives right away.
+
+        None when the printer does not report a file yet.
+        """
+        job = await self._client(entry_id).get_job()
+        if not job or not job.get("file"):
+            return None
+        file = job["file"]
+        _LOGGER.debug("PrusaLink job file: %s", file)
+        return {
+            "id": job["id"],
+            "name": file.get("display_name") or file.get("name") or "print",
+            "progress": float(job.get("progress") or 0),
+            "refs": file_refs(file),
+            "meta": from_job_meta(file.get("meta")),
+        }
+
     # ---- events ------------------------------------------------------------
+
 
     @callback
     def _filter(self, data: EventStateChangedData) -> bool:
         ent = er.async_get(self.hass).async_get(data["entity_id"])
         return bool(
             ent
-            and ent.platform == PRUSALINK
-            and ent.unique_id.endswith((STATE_KEY, PROGRESS_KEY, MATERIAL_KEY))
+            and ent.platform == self.PLATFORM
+            and (self._is_state(ent.unique_id) or self._is_progress(ent.unique_id) or self._is_material(ent.unique_id))
         )
 
     @callback
@@ -108,17 +158,17 @@ class PrusaLinkTracker:
         if ent is None or not ent.config_entry_id:
             return
         entry_id = ent.config_entry_id
-        if ent.unique_id.endswith(MATERIAL_KEY):
+        if self._is_material(ent.unique_id):
             self._on_material(entry_id, event.data["old_state"], new.state)
             return
         if not self.enabled:
             return
-        if ent.unique_id.endswith(PROGRESS_KEY):
+        if self._is_progress(ent.unique_id):
             self._note_progress(entry_id, new.state)
-        elif new.state == "printing":
+        elif new.state in self.PRINTING:
             if entry_id not in self.manager.auto_jobs:
                 self.hass.async_create_task(self.async_open(entry_id))
-        elif new.state in ENDED and entry_id in self.manager.auto_jobs:
+        elif new.state in self.ENDED and entry_id in self.manager.auto_jobs:
             self.hass.async_create_task(self.async_close(entry_id, new.state))
 
     def _on_material(self, entry_id: str, old: Any, new: str) -> None:
@@ -131,9 +181,9 @@ class PrusaLinkTracker:
             return
         if old is None or old.state in (NO_FILAMENT, "", "unavailable", "unknown"):
             return
-        if self._printer_state(er.async_get(self.hass), entry_id) in BUSY:
+        if self._printer_state(er.async_get(self.hass), entry_id) in self.BUSY:
             return
-        self.manager.async_clear_loaded()
+        self.manager.async_clear_loaded(self._link(entry_id) or None)
 
     def _note_progress(self, entry_id: str, value: str) -> None:
         job = self.manager.auto_jobs.get(entry_id)
@@ -153,22 +203,22 @@ class PrusaLinkTracker:
         if not self.enabled:
             return
         registry = er.async_get(self.hass)
-        for entry_id in prusalink_entry_ids(self.hass):
+        for entry_id in self._entry_ids():
             if entry_id in self.manager.auto_jobs:
                 # a record from before the restart: close it if the print has ended meanwhile
                 state = self._printer_state(registry, entry_id)
-                if state in ENDED:
+                if state in self.ENDED:
                     await self.async_close(entry_id, state)
                 else:
                     job = self.manager.auto_jobs[entry_id]
                     if job.get("grams") is None and not job.get("gave_up"):
                         self._schedule_retry(entry_id, 10)
-            elif self._printer_state(registry, entry_id) == "printing":
+            elif self._printer_state(registry, entry_id) in self.PRINTING:
                 await self.async_open(entry_id)
 
     def _printer_state(self, registry: er.EntityRegistry, entry_id: str) -> str | None:
         for ent in er.async_entries_for_config_entry(registry, entry_id):
-            if ent.unique_id.endswith(STATE_KEY) and (st := self.hass.states.get(ent.entity_id)):
+            if self._is_state(ent.unique_id) and (st := self.hass.states.get(ent.entity_id)):
                 return st.state
         return None
 
@@ -199,9 +249,23 @@ class PrusaLinkTracker:
             self.hass, entry.data["host"], entry.data["username"], entry.data["password"], refs
         )
 
-    def loaded_spool(self) -> str | None:
-        """The one spool marked as loaded (None when there are none or several)."""
+    def _link(self, entry_id: str) -> str:
+        """The printer of the Printer tab that this Home Assistant printer is linked to ("" = none)."""
+        links = self.manager.settings.get("printer_links")
+        return str(links.get(entry_id, "")) if isinstance(links, dict) else ""
+
+    def loaded_spool(self, entry_id: str | None = None) -> str | None:
+        """The one spool that is loaded in this printer (None when there are none or several).
+
+        A linked printer uses the spools loaded in it, plus spools marked loaded without saying
+        where (older data). Without a link, every loaded spool counts, as before.
+        """
         loaded = [s for s in self.manager.active_spools if s.loaded]
+        link = self._link(entry_id) if entry_id else ""
+        if link:
+            loaded = [s for s in loaded if s.printer_id in (link, "")]
+            mine = [s for s in loaded if s.printer_id == link]
+            loaded = mine or loaded
         return loaded[0].id if len(loaded) == 1 else None
 
     async def async_open(self, entry_id: str) -> None:
@@ -214,7 +278,7 @@ class PrusaLinkTracker:
                 "key": f"{entry_id}:{started}",
                 "file": "print",
                 "grams": None,
-                "spool_id": self.loaded_spool(),
+                "spool_id": self.loaded_spool(entry_id),
                 "started": started,
                 "progress": 0.0,
                 "saved_progress": 0,
@@ -233,26 +297,24 @@ class PrusaLinkTracker:
         record["tries"] = record.get("tries", 0) + 1
         reason = ""
         try:
-            job = await self._client(entry_id).get_job()
-            if not job or not job.get("file"):
+            job = await self._read_job(entry_id, record)
+            if not job:
                 reason = "the printer does not report the file yet"
             else:
-                file = job["file"]
-                name = file.get("display_name") or file.get("name") or "print"
+                name = job["name"]
                 key = f"{job['id']}:{name}"
                 if key in self.manager.auto_done:  # already subtracted (for example after a restart)
                     self.manager.auto_jobs.pop(entry_id, None)
                     self.manager.save_tracking()
                     return
                 record["key"], record["file"] = key, name
-                record["progress"] = max(float(record.get("progress") or 0), float(job.get("progress") or 0))
-                record["refs"] = file_refs(file)
-                _LOGGER.debug("PrusaLink job file: %s", file)
+                record["progress"] = max(float(record.get("progress") or 0), job["progress"])
+                record["refs"] = job["refs"]
                 # the printer often reports the numbers with the job; the file is the fallback
-                meta = from_job_meta(file.get("meta"))
+                meta = job["meta"]
                 if "filament_used_g" not in meta and "filament_used_mm" not in meta and not meta.get("multi"):
                     meta = await self._read_meta(entry_id, record["refs"])
-                record["grams"] = self._grams(meta, record.get("spool_id") or self.loaded_spool())
+                record["grams"] = self._grams(meta, record.get("spool_id") or self.loaded_spool(entry_id))
                 if record["grams"] is None:
                     reason = (
                         "this is a multi-material print, which is not supported yet"
@@ -266,7 +328,7 @@ class PrusaLinkTracker:
         self.manager.save_tracking()
         if record["grams"] is not None:
             self._cancel_retry(entry_id)
-            if record.get("spool_id") is None and self.loaded_spool() is None:
+            if record.get("spool_id") is None and self.loaded_spool(entry_id) is None:
                 self._notify(entry_id, f"“{record['file']}” started but no single spool is marked as loaded. Mark one before it ends, or the filament will not be subtracted.")
             return
         record["reason"] = reason
@@ -341,12 +403,12 @@ class PrusaLinkTracker:
                     self._notify(entry_id, f"“{job['file']}”: {job.get('reason') or 'no filament information'}. Nothing was subtracted for this print. Use “Used in printer” to subtract it by hand.")
                 return
             progress = float(job.get("progress") or 0)
-            full = state == "finished" or (state in ("idle", "ready") and progress >= 99)
+            full = self._is_full(state, progress)
             fraction = 1.0 if full else max(0.0, min(progress, 100.0)) / 100
             grams = round(job["grams"] * fraction, 1)
             self.manager.auto_done.append(key)
             del self.manager.auto_done[:-100]
-            spool_id = job.get("spool_id") or self.loaded_spool()
+            spool_id = job.get("spool_id") or self.loaded_spool(entry_id)
             spool = self.manager.get(spool_id) if spool_id else None
             if spool is None or spool.archived:
                 self._notify(entry_id, f"“{job['file']}” used about {grams:g} g, but there was no spool to subtract it from. Nothing was changed.")
@@ -364,5 +426,5 @@ class PrusaLinkTracker:
             self.hass,
             f"{message}\n\n(Spool Inventory {VERSION})",
             title="Filament: automatic subtraction",
-            notification_id=f"{DOMAIN}_prusalink_{entry_id}",
+            notification_id=f"{DOMAIN}_{self.PLATFORM}_{entry_id}",
         )

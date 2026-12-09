@@ -54,6 +54,7 @@ _COMMON = {
     vol.Optional("notes"): cv.string,
     vol.Optional("tag_id"): cv.string,
     vol.Optional("loaded"): cv.boolean,
+    vol.Optional("printer_id"): vol.All(cv.string, vol.Length(max=40)),
     vol.Optional("reorder"): cv.boolean,
     vol.Optional("refill"): cv.boolean,
 }

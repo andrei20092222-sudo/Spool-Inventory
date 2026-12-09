@@ -17,6 +17,7 @@ from homeassistant.loader import async_get_integration
 
 from .const import DOMAIN, PANEL_URL_PATH, PANEL_WEBCOMPONENT, STATIC_URL
 from .manager import SpoolManager
+from .octoprint_usage import OctoPrintTracker
 from .prusalink_usage import PrusaLinkTracker
 from .services import async_register_services
 from .websocket_api import async_register_websocket_api
@@ -54,9 +55,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: SpoolInventoryConfigEntr
     )
 
     # optional: subtract filament automatically from PrusaLink prints (off until switched on)
-    tracker = PrusaLinkTracker(hass, manager)
-    tracker.start()
-    entry.async_on_unload(tracker.stop)
+    for tracker in (PrusaLinkTracker(hass, manager), OctoPrintTracker(hass, manager)):
+        tracker.start()
+        entry.async_on_unload(tracker.stop)
 
     version = (await async_get_integration(hass, DOMAIN)).version
     await panel_custom.async_register_panel(

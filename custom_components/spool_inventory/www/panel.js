@@ -251,7 +251,7 @@ class SpoolInventoryPanel extends HTMLElement {
       this.s.trash = msg.trash || []; this.s.equipment = msg.equipment || { printers: [], tasks: [], items: [] }; this.s.summary = msg.summary; this.s.loaded = true;
       this.s.settings = msg.settings || null;
       this.s.pricing = msg.pricing || { settings: {}, machines: [], quotes: [] };
-      this.s.prusalink = !!msg.prusalink_found;
+      this.s.prusalink = !!msg.prusalink_found; this.s.tracked = msg.tracked_printers || [];
       if (JSON.stringify(msg.user_catalog || []) !== JSON.stringify(this.s.userCatalog)) { this.s.userCatalog = msg.user_catalog || []; this._mergeCatalog(); }
       this._stats(); this._main(); this._syncToolbar();
       this._onData?.();
@@ -518,7 +518,7 @@ class SpoolInventoryPanel extends HTMLElement {
     return [
       withStock && p.remaining_weight <= 0 ? h("span", { class: "chip err" }, "empty") : null,
       withStock && p.remaining_weight > 0 && p.remaining_weight < this.low ? h("span", { class: "chip warn" }, "low") : null,
-      p.loaded ? h("span", { class: "chip info", title: "Loaded in the printer" }, "in printer") : null,
+      p.loaded ? h("span", { class: "chip info", title: "Loaded in the printer" }, this._printerName(p.printer_id) ? `in ${this._printerName(p.printer_id)}` : "in printer") : null,
       p.reorder ? h("span", { class: "chip warn", title: "On the reorder list" }, "reorder") : null,
       p.refill ? h("span", { class: "chip", title: "Spool-less refill on a reusable spool" }, "refill") : null,
     ];
@@ -874,7 +874,22 @@ class SpoolInventoryPanel extends HTMLElement {
   }
 
   async _flag(p, key) {
+    if (key === "loaded" && !p.loaded && this._printers().length > 1) return this.loadDialog(p);
     try { await this._call({ type: "update", spool_id: p.id, [key]: !p[key] }); } catch {}
+  }
+
+  _printers() { return (this.s.equipment && this.s.equipment.printers) || []; }
+  _printerName(id) { return (this._printers().find((x) => x.id === id) || {}).name || ""; }
+
+  /** More than one printer: ask which one the spool goes into (a printer holds one spool at a time). */
+  loadDialog(p) {
+    const buttons = this._printers().map((pr) => {
+      const there = this.s.spools.find((x) => x.loaded && x.printer_id === pr.id && x.id !== p.id);
+      return h("button", { "data-load-printer": pr.id, style: { textAlign: "left" }, onClick: async () => {
+        try { await this._call({ type: "update", spool_id: p.id, loaded: true, printer_id: pr.id }); close(); } catch {}
+      } }, icon("printer-3d"), ` ${pr.name}`, there ? h("span", { class: "hint" }, ` (replaces ${there.name})`) : null);
+    });
+    const close = this._modal(`Load ${p.name} into which printer?`, h("div", { style: { display: "grid", gap: "8px" } }, buttons), [{ label: "Cancel", run: (c) => c() }]);
   }
 
   _grams(p) {
@@ -1332,6 +1347,10 @@ class SpoolInventoryPanel extends HTMLElement {
     const notify = h("input", { type: "checkbox", checked: !!st.notify, "aria-label": "Notify" });
     const auto = h("input", { type: "checkbox", checked: !!st.prusalink_auto, "data-prusalink-auto": "", "aria-label": "Subtract automatically (PrusaLink)" });
     const unload = h("input", { type: "checkbox", checked: !!st.prusalink_unload, "data-prusalink-unload": "", "aria-label": "Clear the loaded spool when the printer is unloaded" });
+    const tracked = this.s.tracked || [];
+    const links = st.printer_links || {};
+    const linkSel = tracked.map((tp) => h("select", { "data-link": tp.entry_id, "aria-label": `Printer for ${tp.title}` },
+      h("option", { value: "" }, "Not linked"), this._printers().map((pr) => h("option", { value: pr.id, selected: links[tp.entry_id] === pr.id }, pr.name))));
     const curOpts = ["RON", "EUR", "USD", "GBP"];
     const curCur = st.currency || "RON";
     const curText = h("input", { type: "text", maxlength: "8", "data-currency-text": "", value: curOpts.includes(curCur) ? "" : curCur, placeholder: "e.g. CHF", hidden: curOpts.includes(curCur), "aria-label": "Currency (other)" });
@@ -1370,8 +1389,11 @@ class SpoolInventoryPanel extends HTMLElement {
       h("label", { class: "row2" }, notify, h("span", {}, "Show a Home Assistant notification when a spool gets low or empty")),
       h("p", { class: "hint" }, "Home Assistant also fires the events spool_inventory_low and spool_inventory_empty, so an automation can send a phone message."),
       this.s.prusalink ? this.field("Automatic subtraction (beta)", h("label", { class: "row2" }, auto, h("span", {}, "Subtract filament from the loaded spool when a print ends")),
-        "Uses your PrusaLink printer in Home Assistant. Reads the slicer’s estimate when a print starts, subtracts it when it finishes, and a share of it if the print is cancelled. Needs exactly one spool marked as loaded. Shown as “auto” in the history; undo with “Set back to”. Applies from the next print.") : null,
-      this.s.prusalink ? this.field("Unloading", h("label", { class: "row2" }, unload, h("span", {}, "Clear “loaded in printer” when the printer reports no filament")),
+        "Uses your PrusaLink or OctoPrint printer in Home Assistant. Reads the slicer’s estimate when a print starts, subtracts it when it finishes, and a share of it if the print is cancelled. Needs exactly one spool loaded per printer. OctoPrint: the file has to be uploaded to OctoPrint, not on the printer’s SD card. Shown as “auto” in the history; undo with “Set back to”. Applies from the next print.") : null,
+      this.s.prusalink && tracked.length && this._printers().length ? this.field("Which printer is which", h("div", { style: { display: "grid", gap: "8px" } },
+        tracked.map((tp, i) => h("div", { class: "row2" }, h("span", { style: { flex: "1" } }, `${tp.title} (${tp.kind === "octoprint" ? "OctoPrint" : "PrusaLink"})`), linkSel[i]))),
+        "Link each printer of Home Assistant to a printer of the Printer tab. A print then subtracts from the spool you loaded into that printer (use Load on a spool and pick the printer).") : null,
+      this.s.prusalink && tracked.some((tp) => tp.kind === "prusalink") ? this.field("Unloading", h("label", { class: "row2" }, unload, h("span", {}, "Clear “loaded in printer” when the printer reports no filament")),
         "Uses the Material sensor of your PrusaLink printer. When you unload filament, no spool is marked as loaded any more, so you pick the spool again next time. Nothing is ever marked as loaded automatically.") : null,
       this.field("Currency for prices", curSel, "Shown on the value card and next to prices."),
       this.field("My locations (one per line)", locs, "Offered when you add or move a spool."),
@@ -1386,7 +1408,7 @@ class SpoolInventoryPanel extends HTMLElement {
       const v = num(thr.value); if (v === null || v < 0) return this._toast("Enter a threshold in grams", true);
       const currency = curPick.value === "__other__" ? curText.value.trim() : curPick.value;
       if (!currency) return this._toast("Enter a currency", true);
-      try { await this._call({ type: "settings", low_threshold: v, notify: notify.checked, ...(this.s.prusalink ? { prusalink_auto: auto.checked, prusalink_unload: unload.checked } : {}), currency, locations: locs.value.split("\n") }); c(); this._toast("Settings saved"); } catch {} } }]);
+      try { await this._call({ type: "settings", low_threshold: v, notify: notify.checked, ...(this.s.prusalink ? { prusalink_auto: auto.checked, prusalink_unload: unload.checked, printer_links: Object.fromEntries(linkSel.filter((s) => s.value).map((s) => [s.dataset.link, s.value])) } : {}), currency, locations: locs.value.split("\n") }); c(); this._toast("Settings saved"); } catch {} } }]);
   }
 
   deleteDialog(p) {
@@ -1399,7 +1421,7 @@ class SpoolInventoryPanel extends HTMLElement {
   useLoadedDialog() {
     const loaded = this.s.spools.filter((p) => p.loaded);
     if (!loaded.length) return this._toast("No spool is marked as loaded in the printer", true);
-    const pick = h("select", { "data-loaded-pick": "", "aria-label": "Which spool" }, loaded.map((p) => h("option", { value: p.id }, `${p.name} (${fmtG(p.remaining_weight)} left)`)));
+    const pick = h("select", { "data-loaded-pick": "", "aria-label": "Which spool" }, loaded.map((p) => h("option", { value: p.id }, `${p.name}${this._printerName(p.printer_id) ? ` in ${this._printerName(p.printer_id)}` : ""} (${fmtG(p.remaining_weight)} left)`)));
     const grams = h("input", { type: "number", min: "0", step: "any", placeholder: "e.g. 37.5", "data-loaded-grams": "" });
     const hint = h("span", { class: "hint" }, "");
     const sel = () => loaded.find((p) => p.id === pick.value) || loaded[0];
@@ -1494,7 +1516,7 @@ class SpoolInventoryPanel extends HTMLElement {
       ? { vendor: spool.vendor, material: spool.material, product: spool.product || "", color: spool.color_name, hex: spool.color_hex,
         diameter: String(spool.diameter), initial: String(spool.initial_weight), tare: spool.spool_weight ? String(spool.spool_weight) : "",
         remaining: String(Math.round(spool.remaining_weight * 10) / 10), price: spool.price ?? "", location: spool.location, notes: spool.notes, tag: spool.tag_id,
-        loaded: !!spool.loaded, reorder: !!spool.reorder, refill: !!spool.refill }
+        loaded: !!spool.loaded, printer_id: spool.printer_id || "", reorder: !!spool.reorder, refill: !!spool.refill }
       : { mode: cat ? "catalog" : "custom", vendor: cat?.vendors?.[0]?.name || "", material: "PETG", line: "", product: "", color: "", hex: "#808080",
         diameter: "1.75", initial: "1000", tare: "", tareHint: "", tareTouched: false, start: "full", startValue: "", price: "", location: "", notes: "", tag: "", loaded: false, reorder: false, refill: false, saveCatalog: true };
     if (!edit && f.mode === "catalog") this.applyCatalog(f);
@@ -1602,7 +1624,8 @@ class SpoolInventoryPanel extends HTMLElement {
         h("div", { class: "grid" },
           edit ? null : this.field("Diameter, mm", select("diameter", [["1.75", "1.75"], ["2.85", "2.85"]])),
           this.field("Location", combo("location", known, { blank: "No location", placeholder: "e.g. Garage" })),
-          h("label", { class: "row2" }, h("input", { type: "checkbox", "data-flag": "loaded", checked: f.loaded, onChange: (e) => { f.loaded = e.target.checked; } }), h("span", {}, "Loaded in the printer")),
+          h("label", { class: "row2" }, h("input", { type: "checkbox", "data-flag": "loaded", checked: f.loaded, onChange: (e) => { f.loaded = e.target.checked; if (f.loaded && !f.printer_id && this._printers().length > 1) f.printer_id = this._printers()[0].id; render(); } }), h("span", {}, "Loaded in the printer")),
+          f.loaded && this._printers().length > 1 ? this.field("Which printer", h("select", { "data-q-printer": "", onChange: (e) => { f.printer_id = e.target.value; } }, this._printers().map((pr) => h("option", { value: pr.id, selected: pr.id === f.printer_id }, pr.name)))) : null,
           h("label", { class: "row2" }, h("input", { type: "checkbox", "data-flag": "reorder", checked: f.reorder, onChange: (e) => { f.reorder = e.target.checked; } }), h("span", {}, "Needs reordering")),
           this.field(`Price (${this.cur})`, numIn("price")), this.field("Notes", text("notes")), this.field("NFC tag ID", text("tag"), "Optional, for later NFC use"))));
       body.replaceChildren(...parts.filter(Boolean));
@@ -1622,7 +1645,7 @@ class SpoolInventoryPanel extends HTMLElement {
       const tare = num(f.tare); if (tare !== null) m.spool_weight = tare;
       if (num(f.price) !== null) m.price = num(f.price);
       m.location = f.location.trim(); m.notes = f.notes.trim(); m.tag_id = String(f.tag).trim();
-      m.loaded = !!f.loaded; m.reorder = !!f.reorder; m.refill = hasRefill(f.vendor) && !!f.refill;
+      m.loaded = !!f.loaded; m.printer_id = f.loaded ? f.printer_id || "" : ""; m.reorder = !!f.reorder; m.refill = hasRefill(f.vendor) && !!f.refill;
       if (edit) { const r = num(f.remaining); if (r !== null) m.remaining_weight = r; }
       else if (f.start !== "full") {
         const v = num(f.startValue); if (v === null) throw new Error(f.start === "gross" ? "Enter the scale reading" : "Enter the filament left");
